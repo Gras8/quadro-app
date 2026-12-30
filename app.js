@@ -67,6 +67,7 @@ function availableYears(){
   const ys=new Set([2026]);
   for(const t of (S&&S.bper)||[]) ys.add(yearOf(t.d));
   for(const p of (S&&S.pp)||[]) ys.add(yearOf(p.d));
+  for(const x of (S&&S.cash)||[]) ys.add(x.y||2026);
   const cy=new Date().getFullYear(); if(cy>2026&&cy<=2100) ys.add(cy);
   return [...ys].filter(y=>y>=2026&&y<=2100).sort();
 }
@@ -163,6 +164,16 @@ function normalizeState(){
     for(const p of S.pp){ if(/SPEEDIANCE|MEA GROUP/i.test((p.n||'')+' '+(p.m||'')) && p.g<0){ const o=S.ppOv[p.id]; if(!o||o==='Casa'||o==='Casa: acquisto (una tantum)'||o==='Shopping/Amazon') S.ppOv[p.id]='Casa: arredo (una tantum)'; } }
     for(const t of S.bper){ if(t.s==='D' && /L\.ENE S/i.test(t.x)){ const k=txid(t); const o=S.overrides[k]; if(!o||o==='Casa') S.overrides[k]='Casa: arredo (una tantum)'; } }
     S.migr.v7=true; changed=true;
+  }
+  if(!S.migr.v8){
+    // categorie confermate da Marco: PISA HFB ECO = IKEA (arredo); MOL*CBV = acquisto singolo, non un abbonamento.
+    // La regola vince su eventuali regole piu' vecchie; tolgo le correzioni manuali precedenti sugli stessi movimenti.
+    for(const [kw,cat] of [["PISA HFB ECO","Casa: arredo (una tantum)"],["MOL*CBV","Altro"]]){
+      S.userRules = S.userRules.filter(r=>r[0]!==kw); S.userRules.unshift([kw,cat]);
+      for(const t of S.bper){ if(t.s==='D' && t.x.toUpperCase().includes(kw)) delete S.overrides[txid(t)]; }
+      for(const p of S.pp){ if(p.g<0 && ((p.n||'')+' '+(p.m||'')).toUpperCase().includes(kw)) delete S.ppOv[p.id]; }
+    }
+    S.migr.v8=true; changed=true;
   }
   const B26 = S.budget;
   for(const c of spesaCats()){ if(!(c in B26)) B26[c]=DEFAULT_BUDGET[c]||0; }
@@ -544,12 +555,39 @@ function renderMatrix(){
   }
   h += "</tr>";
   document.getElementById('matrix').innerHTML=h;
+  renderCashForm();
   document.querySelectorAll('#matrix td.bud input').forEach(inp=>{
     inp.addEventListener('change',()=>{ bud()[inp.dataset.cat]=parseFloat(inp.value)||0; scheduleSave(); setTimeout(()=>{ renderMatrix(); renderYear(); },0); }); // il rendering a parte evita l'errore 'nodo non piu' figlio' quando il campo perde il focus
   });
   document.querySelectorAll('#matrix td.cell').forEach(td=>{
     td.addEventListener('click',()=>renderDetail(td.dataset.cat, parseInt(td.dataset.m,10)));
   });
+}
+/* ---- spesa in contanti: form sempre disponibile (es. RC auto), stessa struttura delle attribuzioni dai prelievi ---- */
+function renderCashForm(){
+  const sel=document.getElementById('sc-c'); if(!sel) return;
+  const cur = sel.value || 'Assicurazione auto';
+  sel.innerHTML = spesaCats().filter(c=>c!=='Prelievi contanti').map(c=>"<option"+(c===cur?" selected":"")+">"+esc(c)+"</option>").join("");
+  const mm=document.getElementById('sc-m'); if(!mm.value) mm.value=meseCorrente();
+}
+/* aggiunge una voce contanti chiedendo conferma se sembra un doppione; false = annullata */
+function pushCash(nx){
+  const dups = cashDupes(nx);
+  if(dups.length && !confirm("Attenzione: per \""+nx.c+"\" a "+MESI[nx.m-1]+" c'e' gia' "+dups.map(d=>fmt2(d.a)+" \u20ac"+(d.n?" ("+d.n+")":"")).join(" + ")+".\nVuoi aggiungere comunque "+fmt2(nx.a)+" \u20ac?\n(Annulla se e' un doppione: puoi correggere la riga esistente con \u270e)")) return false;
+  S.cash = S.cash||[]; S.cash.push(nx);
+  return true;
+}
+function addCashForm(){
+  const a=parseFloat(document.getElementById('sc-a').value)||0, my=document.getElementById('sc-m').value;
+  if(a<=0 || !/^\d{4}-\d{2}$/.test(my) || my<'2026-01'){ log("Servono un importo e un mese (dal 2026 in poi).", true); return; }
+  const y=parseInt(my.slice(0,4),10), m=parseInt(my.slice(5),10), c=document.getElementById('sc-c').value;
+  if(!pushCash({id: Date.now()+"-"+Math.random().toString(36).slice(2,7), y, m, mp:m, a, c, n:document.getElementById('sc-n').value.trim()})) return;
+  setYear(y);
+  document.getElementById('sc-a').value=''; document.getElementById('sc-n').value='';
+  const det=document.getElementById('detail'); det.className=''; det.innerHTML='';
+  renderAll(); scheduleSave();
+  log("Aggiunta spesa in contanti: "+esc(c)+", "+MESI[m-1]+" "+y+", "+fmt2(a)+" \u20ac (scalata dai prelievi del mese)."+
+    (S.bper.some(t=>yearOf(t.d)===y && monthOf(t.d)===m)?"":" Comparira' nella matrice quando importi i movimenti di quel mese."));
 }
 let editCashId = null;
 const cashDupes = x => (S.cash||[]).filter(y=>y.id!==x.id && y.c===x.c && y.m===x.m && (y.y||2026)===(x.y||2026));
@@ -614,11 +652,8 @@ function renderDetail(cat, m){
   if(addBtn) addBtn.addEventListener('click',()=>{
     const a = parseFloat(el.querySelector('#cash-a').value)||0;
     if(a<=0) return;
-    S.cash = S.cash||[];
     const nx = {id: Date.now()+"-"+Math.random().toString(36).slice(2,7), y: YEAR, m: parseInt(el.querySelector('#cash-m').value,10), mp: m+1, a, c: el.querySelector('#cash-c').value, n: el.querySelector('#cash-n').value.trim()};
-    const dups = cashDupes(nx);
-    if(dups.length && !confirm("Attenzione: per \""+nx.c+"\" a "+MESI[nx.m-1]+" c'e' gia' "+dups.map(d=>fmt2(d.a)+" \u20ac"+(d.n?" ("+d.n+")":"")).join(" + ")+".\nVuoi aggiungere comunque "+fmt2(nx.a)+" \u20ac?\n(Annulla se e' un doppione: puoi correggere la riga esistente con \u270e)")) return;
-    S.cash.push(nx);
+    if(!pushCash(nx)) return;
     renderMatrix(); renderYear(); renderDetail(cat,m); scheduleSave();
   });
   el.querySelectorAll('a[data-delcash]').forEach(a=>a.addEventListener('click',e=>{
@@ -942,6 +977,7 @@ function bind(){
     document.getElementById('man-a').value=''; document.getElementById('man-x').value='';
     renderAll(); scheduleSave();
   });
+  const sca=document.getElementById('sc-add'); if(sca) sca.addEventListener('click',addCashForm);
   const pcs=document.getElementById('pc-save');
   if(pcs) pcs.addEventListener('click',()=>{
     S.piano=S.piano||{};

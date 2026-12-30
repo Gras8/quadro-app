@@ -45,6 +45,17 @@
     </div>
     <div style="font-size:11.5px;color:var(--mist);margin-top:6px">La categoria viene assegnata dalle regole (es. la parola AFFITTO va in "Affitto (chiuso)"); correggibile poi dalla matrice come ogni movimento.</div>
   </details>
+  <details id="sc-box" style="margin-top:10px">
+    <summary style="cursor:pointer;font-size:13px;color:var(--mist)">Registra spesa pagata in contanti (es. RC auto)</summary>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+      <input id="sc-a" type="number" step="0.5" min="0" placeholder="importo" style="width:100px;font-family:var(--mono);padding:6px;border:1px solid var(--line);border-radius:5px" aria-label="Importo in contanti">
+      <input id="sc-m" type="month" min="2026-01" style="padding:6px;border:1px solid var(--line);border-radius:5px" aria-label="Mese della spesa">
+      <select id="sc-c" style="padding:6px;border:1px solid var(--line);border-radius:5px" aria-label="Categoria"></select>
+      <input id="sc-n" type="text" placeholder="nota (es. RC auto)" style="flex:1;min-width:160px;padding:6px;border:1px solid var(--line);border-radius:5px" aria-label="Nota">
+      <button class="btn" id="sc-add" type="button">Registra</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--mist);margin-top:6px">L'importo va nella categoria scelta e viene scalato dai prelievi dello stesso mese, cos&igrave; non &egrave; contato due volte. Se avevi prelevato in un altro mese, clicca sulla cella nella matrice e correggi con &#9998;.</div>
+  </details>
 </section>
 
 <section>
