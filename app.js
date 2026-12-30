@@ -34,9 +34,10 @@ const SPESA_CATS_BASE = ["Rata mutuo","Bollette","Internet/telefono","Alimentari
 const EXTRA_CATS = ["Casa: acquisto (una tantum)","Casa: oneri (una tantum)"];
 const SAVE_CATS = ["Risparmio: Trade Republic","Risparmio: Directa"];
 const IN_CATS = ["Entrata: stipendio","Entrata: rimborsi sanitari","Entrata: straordinaria","Entrata: altro"];
-/* entrata a parte: NON e' stipendio ne' "altro", non entra nella riga Entrate (ha una riga sua) */
+/* entrate a parte: NON sono stipendio ne' "altro", non entrano nella riga Entrate (hanno una riga ciascuna) */
 const RIMB_CAT = "Entrata: rimborso mutuo (Giulia)";
-const RIMB_CATS = [RIMB_CAT];
+const RIMB_BOLL_CAT = "Entrata: rimborso bollette (Giulia)";
+const RIMB_CATS = [RIMB_CAT, RIMB_BOLL_CAT];
 const isIncomeCat = c => String(c).indexOf('Entrata')===0;
 /* "spese correnti" = uscite vita senza casa / una tantum / prelievi (i prelievi sono solo provvista contanti) */
 const isCurrentCat = c => !/^Casa:/.test(c) && c.indexOf('(una tantum)')<0 && c!=='Prelievi contanti';
@@ -118,6 +119,8 @@ function categorize(t){
   const o = S.overrides[txid(t)];
   if(o) return o;
   const D = t.x.toUpperCase();
+  // stesso mittente del rimborso mutuo: lo distingue la causale (altrimenti si sceglie a mano dal menu)
+  if(t.s==="A" && /ASCIUTTO GIULIA|GIULIA ASCIUTTO/.test(D) && D.includes("BOLLETT")) return RIMB_BOLL_CAT;
   const u = matchUserRules(D, t.s); if(u) return u;
   if(t.s==="A"){
     if(D.includes("PAYPAL")) return "Giroconto interno"; // travaso dal saldo PayPal: non e' un'entrata
@@ -540,13 +543,15 @@ function renderMatrix(){
     h += "<td class='"+(mg<0?'neg':'pos')+"'>"+fmt2(mg)+"</td>";
   }
   h += "</tr>";
-  h += "<tr><td>"+RIMB_CAT.replace('Entrata: ','Entrata a parte: ')+"</td><td></td>";
-  for(let m=0;m<12;m++){
-    const v=rimbRow[m];
-    h += (monthsWithData[m]&&v) ? "<td class='cell' data-cat=\""+RIMB_CAT+"\" data-m='"+m+"'>"+fmt2(v)+"</td>" : "<td><span class='dash'>–</span></td>";
+  for(const rc of RIMB_CATS){
+    h += "<tr><td>"+rc.replace('Entrata: ','Entrata a parte: ')+"</td><td></td>";
+    for(let m=0;m<12;m++){
+      const v=M[rc][m];
+      h += (monthsWithData[m]&&v) ? "<td class='cell' data-cat=\""+rc+"\" data-m='"+m+"'>"+fmt2(v)+"</td>" : "<td><span class='dash'>–</span></td>";
+    }
+    h += "</tr>";
   }
-  h += "</tr>";
-  h += "<tr class='saldo'><td>Saldo mese (dopo risparmi, incl. rimborso mutuo)</td><td></td>";
+  h += "<tr class='saldo'><td>Saldo mese (dopo risparmi, incl. rimborsi Giulia)</td><td></td>";
   for(let m=0;m<12;m++){
     if(!monthsWithData[m]){ h+="<td><span class='dash'>–</span></td>"; continue; }
     let extra=0; for(const c of EXTRA_CATS) extra += M[c]?M[c][m]:0;
