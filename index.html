@@ -70,22 +70,22 @@
   <div class="cushion-in">
     <div><label for="in-tr">Saldo Trade Republic</label><input id="in-tr" type="number" step="10" min="0"></div>
     <div><label for="in-cc">Saldo conto corrente</label><input id="in-cc" type="number" step="10" min="0"></div>
-    <div><label for="in-imp">Impegnati (ancora da pagare)</label><span style="display:flex;gap:6px;align-items:center"><input id="in-imp" type="number" step="100" min="0"><button class="btn" id="btn-imp0" type="button" style="padding:6px 10px" title="Quei soldi sono gia' stati spesi: azzera">Azzera</button></span></div>
+    <div><label for="in-imp" id="lbl-imp">Impegnati (ancora da pagare)</label><span style="display:flex;gap:6px;align-items:center"><input id="in-imp" type="number" step="100" min="0"><button class="btn" id="btn-imp0" type="button" style="padding:6px 10px" title="Quei soldi sono gia' stati spesi: azzera">Azzera</button><button class="btn" id="btn-impauto" type="button" style="padding:6px 10px" title="Usa il residuo del piano casa">Auto</button></span></div>
     <div><label for="in-soglia">Soglia operativa conto</label><input id="in-soglia" type="number" step="50" min="0"></div>
     <div><label for="in-goal">Obiettivo</label><input id="in-goal" type="number" step="500" min="0"></div>
   </div>
 </section>
 
 <section>
-  <h2>Tutti i mesi vs budget</h2>
-  <div class="hint">Verde = nel budget · rosso = sforato · il budget (colonna ambra) si modifica cliccandoci sopra; budget 0 = voce una tantum, senza semaforo (numeri in grigio corsivo) · click su una cella per vedere e correggere i movimenti (\ud83c\udd7f\ufe0f = dal dettaglio PayPal). Nei mesi coperti dal CSV PayPal le spese PayPal sono smistate nelle categorie reali; senza CSV restano nella riga 'PayPal (senza dettaglio)'.</div>
+  <h2>Tutti i mesi vs budget <select id="yearsel" aria-label="Anno" style="font-size:15px;margin-left:8px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;font-family:var(--mono)"></select></h2>
+  <div class="hint">Verde = nel budget · rosso = sforato · il budget (colonna ambra) si modifica cliccandoci sopra; budget 0 = voce una tantum, senza semaforo (numeri in grigio corsivo) · click su una cella per vedere e correggere i movimenti (🅿️ = dal dettaglio PayPal). Nei mesi coperti dal CSV PayPal le spese PayPal sono smistate nelle categorie reali; senza CSV restano nella riga 'PayPal (senza dettaglio)'.</div>
   <div class="tbl-scroll"><table id="matrix"></table></div>
   <div id="userrules" style="margin-top:10px"></div>
   <div id="detail"></div>
 </section>
 
 <section>
-  <h2>Bilancio dell'anno — cosa stiamo facendo bene</h2>
+  <h2 id="yearh">Bilancio dell'anno — cosa stiamo facendo bene</h2>
   <div class="hint">Budget annuo = budget mensile &times; mesi con dati. Le voci una tantum (budget 0) sono registrate ma non giudicate.</div>
   <div class="tbl-scroll"><table id="yeartbl"></table></div>
 </section>
@@ -96,6 +96,17 @@
   <div class="hint">Fuori dal budget mensile: sono uscite una tantum legate alla casa. Qui vedi quanto e' gia' uscito, quanto resta da pagare e se la liquidita' basta.</div>
   <div id="pianosum" class="cushion-nums" style="margin-bottom:14px"></div>
   <div class="tbl-scroll"><table id="pianotbl"></table></div>
+  <div id="pg-box" style="display:none;margin-top:12px;padding:10px;border:1.5px solid var(--brass);border-radius:8px;background:#FBF6EA">
+    <div id="pg-title" style="font-family:var(--mono);font-size:13px;margin-bottom:8px">Registra un pagamento</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <div><label for="pg-a" style="font-size:12px;color:var(--mist);display:block;margin-bottom:3px">Importo (€)</label><input id="pg-a" type="number" step="10" min="0" style="width:110px;font-family:var(--mono);padding:7px;border:1px solid var(--line);border-radius:6px"></div>
+      <div><label for="pg-m" style="font-size:12px;color:var(--mist);display:block;margin-bottom:3px">Mese</label><input id="pg-m" type="month" style="padding:6px;border:1px solid var(--line);border-radius:6px"></div>
+      <label style="font-size:12.5px;display:flex;gap:6px;align-items:center;padding-bottom:8px"><input id="pg-cash" type="checkbox"> pagata in contanti (la scalo dai prelievi del mese)</label>
+      <button class="btn" id="pg-save" type="button">Registra</button>
+      <button class="btn" id="pg-cancel" type="button">Annulla</button>
+    </div>
+    <div id="pg-list"></div>
+  </div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:14px">
     <div><label style="font-size:12px;color:var(--mist);display:block;margin-bottom:3px">Rata mobile (€/mese)</label>
       <input id="pc-rata" type="number" step="50" min="0" style="width:110px;font-family:var(--mono);padding:7px;border:1px solid var(--line);border-radius:6px"></div>

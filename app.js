@@ -51,13 +51,42 @@ const MESI = ["Gen","Feb","Mar","Apr","Mag","Giu","Lug","Ago","Set","Ott","Nov",
 
 /* ============ stato ============ */
 let S = null; // {bper:[], pp:[], overrides:{}, budget:{}, cushion:{tr,cc,soglia,goal}}
+/* anno mostrato (2026 resta archiviato e consultabile; si cambia dal selettore) */
+let YEAR = (()=>{ try{ const v=parseInt(localStorage.getItem('quadro-year'),10); if(v>=2026&&v<=2100) return v; }catch(e){} return 2026; })();
+const inYear = d => yearOf(d)===YEAR;
+/* budget "a regime" proposto per il 2027, ricavato dalle spese reali ago-dic 2026 (modificabile dalla matrice) */
+const BUDGET_REGIME = {"Rata mutuo":645,"Bollette":200,"Internet/telefono":40,"Alimentari":220,"Ristoranti/bar":180,"Auto: carburante":120,"Auto: telepass":45,"Auto: parcheggi":5,"Auto: bollo/ACI":15,"Assicurazione auto":0,"Sport":120,"Salute":50,"Cura persona":40,"Shopping/Amazon":150,"Abbonamenti":55,"PayPal (senza dettaglio)":0,"Libri/cultura":10,"Trasferimenti amici":40,"Viaggi":0,"Ottica/occhiali":0,"Prelievi contanti":0,"Affitto (chiuso)":0,"Casa: arredo (una tantum)":0,"Abbigliamento":40,"Personal trainer (rimborsato)":0,"Polizza vita (chiusa)":0,"Altro":20,"Casa":100,"Assicurazioni":20};
+/* budget dell'anno mostrato: 2026 = S.budget (com'era), dagli anni successivi = S.budgets[anno] */
+function bud(){
+  if(YEAR===2026) return S.budget;
+  S.budgets = S.budgets||{};
+  if(!S.budgets[YEAR]) S.budgets[YEAR] = {...(S.budgets[YEAR-1] || BUDGET_REGIME)};
+  return S.budgets[YEAR];
+}
+function availableYears(){
+  const ys=new Set([2026]);
+  for(const t of (S&&S.bper)||[]) ys.add(yearOf(t.d));
+  for(const p of (S&&S.pp)||[]) ys.add(yearOf(p.d));
+  const cy=new Date().getFullYear(); if(cy>2026&&cy<=2100) ys.add(cy);
+  return [...ys].filter(y=>y>=2026&&y<=2100).sort();
+}
+function setYear(y){ YEAR=y; try{ localStorage.setItem('quadro-year',String(y)); }catch(e){} }
+function renderYearSel(){
+  const ys=availableYears();
+  if(!ys.includes(YEAR)) YEAR = ys[ys.length-1];
+  const el=document.getElementById('yearsel'); if(!el) return;
+  el.innerHTML = ys.map(y=>"<option value='"+y+"'"+(y===YEAR?" selected":"")+">"+y+"</option>").join("");
+}
 const fmt = n => n.toLocaleString('it-IT',{minimumFractionDigits:0,maximumFractionDigits:0})+"\u00a0€";
 const fmt2 = n => n.toLocaleString('it-IT',{minimumFractionDigits:2,maximumFractionDigits:2});
 const normDesc = x => x.toUpperCase()
   .replace(/^PAGAMENTO SU CIRCUITO INTERNAZIONALE\s*/,'')
   .replace(/^PAGAMENTO CIRC\. BANCOMAT\s*/,'')
   .replace(/\s+/g,' ').trim();
-const txid = t => { const p=t.d.split('/'); return parseInt(p[0],10)+"/"+p[1]+"|"+t.s+"|"+t.a.toFixed(2)+"|"+normDesc(t.x).slice(0,25); };
+/* anno di una data: BPER "gg/mm/aa", PayPal "gg/mm/aaaa" */
+const yearOf = d => { const y=String(d).split('/')[2]||''; return y.length===2 ? 2000+parseInt(y,10) : parseInt(y,10); };
+/* l'anno entra nell'id solo dal 2027 in poi: le chiavi 2026 gia' salvate (override ecc.) restano valide */
+const txid = t => { const p=t.d.split('/'); const yr=yearOf(t.d); return parseInt(p[0],10)+"/"+p[1]+"|"+t.s+"|"+t.a.toFixed(2)+"|"+normDesc(t.x).slice(0,25)+(yr===2026?"":"|"+yr); };
 const monthOf = d => { const p=d.split('/'); return parseInt(p[1],10); };
 
 const PP_RULES=[["NESPRESSO","Alimentari"],["PROZIS","Alimentari"],["SPOTIFY","Abbonamenti"],
@@ -65,7 +94,7 @@ const PP_RULES=[["NESPRESSO","Alimentari"],["PROZIS","Alimentari"],["SPOTIFY","A
 ["EASYPARK","Auto: parcheggi"],["TOURS AND TICKETS","Viaggi"],["SAVE THE CHILDREN","Trasferimenti amici"],
 ["SUBITO","Entrata: altro"],["EVOX","Altro"],["SPEEDIANCE","Casa: arredo (una tantum)"]];
 const ppMonth = p => parseInt(p.d.split('/')[1],10);
-const pp2026 = p => p.d.split('/')[2]==='2026';
+const ppInYear = p => yearOf(p.d)===YEAR;
 const ppSkip = p => p.t==='Bonifico bancario sul conto PayPal' || p.t==='Pagamento con credito acquirenti PayPal' || (p.t||'').indexOf('Trasferimento avviato')===0 || (p.n||'').indexOf('PayPal (Europe)')===0;
 function categorizePP(p){
   if(S.ppOv && S.ppOv[p.id]) return S.ppOv[p.id];
@@ -120,12 +149,23 @@ function normalizeState(){
   S.budget=S.budget||{...DEFAULT_BUDGET};
   S.piano=S.piano||newPiano();
   S.piano.voci=S.piano.voci||[];
+  S.budgets=S.budgets||{};
+  if(S.cushion.impAuto===undefined){ S.cushion.impAuto=true; changed=true; } // impegnati = residuo del piano casa, finche' non lo fissi a mano
   S.migr=S.migr||{};
   if(!S.migr.rules6){
     for(const [kw,cat] of MIGR_RULES){ if(!S.userRules.some(r=>r[0]===kw)) S.userRules.unshift([kw,cat]); }
     S.migr.rules6=true; changed=true;
   }
-  for(const c of spesaCats()){ if(!(c in S.budget)) S.budget[c]=DEFAULT_BUDGET[c]||0; }
+  if(!S.migr.v7){
+    // 1) il bonifico di Giulia arriva come "ASCIUTTO GIULIA" (cognome prima): la regola "GIULIA ASCIUTTO" non scattava
+    for(const [kw,cat] of [["ASCIUTTO GIULIA",RIMB_CAT],["L.ENE","Casa: arredo (una tantum)"]]){ if(!S.userRules.some(r=>r[0]===kw)) S.userRules.unshift([kw,cat]); }
+    // 2) Speediance e L.ENE erano finite in "Casa"/"Shopping": sono arredo una tantum
+    for(const p of S.pp){ if(/SPEEDIANCE|MEA GROUP/i.test((p.n||'')+' '+(p.m||'')) && p.g<0){ const o=S.ppOv[p.id]; if(!o||o==='Casa'||o==='Casa: acquisto (una tantum)'||o==='Shopping/Amazon') S.ppOv[p.id]='Casa: arredo (una tantum)'; } }
+    for(const t of S.bper){ if(t.s==='D' && /L\.ENE S/i.test(t.x)){ const k=txid(t); const o=S.overrides[k]; if(!o||o==='Casa') S.overrides[k]='Casa: arredo (una tantum)'; } }
+    S.migr.v7=true; changed=true;
+  }
+  const B26 = S.budget;
+  for(const c of spesaCats()){ if(!(c in B26)) B26[c]=DEFAULT_BUDGET[c]||0; }
   return changed;
 }
 
@@ -258,6 +298,7 @@ const log = (msg, err) => { const el=document.getElementById('importlog'); el.in
 
 async function handleFiles(files){
   document.getElementById('importlog').innerHTML="";
+  const nb0=S.bper.length, np0=S.pp.length;
   for(const f of files){
     try{
       if(f.name.toLowerCase().endsWith('.pdf')) await importBperPdf(f);
@@ -266,6 +307,9 @@ async function handleFiles(files){
       else log("Formato non riconosciuto: "+f.name, true);
     }catch(e){ log("Errore su "+f.name+": "+e.message, true); }
   }
+  // se arrivano movimenti di un anno piu' recente, mostro quell'anno
+  const nuovi=[...S.bper.slice(nb0).map(t=>yearOf(t.d)), ...S.pp.slice(np0).map(p=>yearOf(p.d))];
+  if(nuovi.length){ const mx=Math.max(...nuovi); if(mx>YEAR) setYear(mx); }
   renderAll(); scheduleSave();
 }
 
@@ -344,7 +388,7 @@ async function importBperPdf(file){
       lines.push(line);
     }
   }
-  const rx = /^\s*(\d{1,2}\/\d{2}\/26)\s+([DA])\s+([\d\.]+,\d{2})\s+(\d{1,2}\/\d{2}\/2[56])\s+(.*)$/;
+  const rx = /^\s*(\d{1,2}\/\d{2}\/(?:2[6-9]|[3-9]\d))\s+([DA])\s+([\d\.]+,\d{2})\s+(\d{1,2}\/\d{2}\/\d{2})\s+(.*)$/;
   const skip = /^(DATA|Mod\.|OPERAZIONI|RIEPILOGO|DEL CONTO|PRESSO|FOGLIO|ABI|IBAN|PAESE|CIN|IT\s|GRASSELLI|VIA PIETRO|62024|05387|BPER|BIC)/;
   let cur=null, parsed=[];
   const push=()=>{ if(cur) parsed.push(cur); cur=null; };
@@ -402,7 +446,7 @@ async function importCsv(file){
 /* ============ render ============ */
 function ppCoveredMonths(){
   const cov = new Set();
-  for(const p of S.pp){ if(pp2026(p)) cov.add(ppMonth(p)); }
+  for(const p of S.pp){ if(ppInYear(p)) cov.add(ppMonth(p)); }
   return cov;
 }
 function computeMatrix(){
@@ -410,6 +454,7 @@ function computeMatrix(){
   for(const c of allCats()) M[c]=Array(12).fill(0);
   const cov = ppCoveredMonths();
   for(const t of S.bper){
+    if(!inYear(t.d)) continue;
     const c = categorize(t), m = monthOf(t.d)-1;
     if(m<0||m>11) continue;
     if(c==='PayPal (senza dettaglio)' && cov.has(m+1)) continue; // provvista: il dettaglio c'e'
@@ -417,6 +462,7 @@ function computeMatrix(){
     M[c][m]+=t.a;
   }
   for(const x of (S.cash||[])){
+    if((x.y||2026)!==YEAR) continue;
     const spesa = x.m-1, pool = ((x.mp||x.m))-1;
     if(spesa<0||spesa>11||pool<0||pool>11) continue;
     if(!(x.c in M)) M[x.c]=Array(12).fill(0);
@@ -424,7 +470,7 @@ function computeMatrix(){
     M['Prelievi contanti'][pool]-=x.a;
   }
   for(const p of S.pp){
-    if(!pp2026(p) || ppSkip(p)) continue;
+    if(!ppInYear(p) || ppSkip(p)) continue;
     const m = ppMonth(p)-1; if(m<0||m>11) continue;
     const c = categorizePP(p);
     if(!(c in M)) M[c]=Array(12).fill(0);
@@ -437,10 +483,10 @@ function computeMatrix(){
 function renderMatrix(){
   const M = computeMatrix();
   const monthsWithData = Array(12).fill(false);
-  for(const t of S.bper){ const m=monthOf(t.d)-1; if(m>=0&&m<12) monthsWithData[m]=true; }
+  for(const t of S.bper){ if(!inYear(t.d)) continue; const m=monthOf(t.d)-1; if(m>=0&&m<12) monthsWithData[m]=true; }
   let h = "<tr><th>Categoria</th><th>Budget</th>"+MESI.map(m=>"<th>"+m+"</th>").join("")+"</tr>";
   for(const c of spesaCats()){
-    const b = S.budget[c] ?? 0;
+    const b = bud()[c] ?? 0;
     h += "<tr><td>"+c+"</td><td class='bud'><input data-cat=\""+c+"\" value=\""+b+"\" inputmode='numeric' aria-label='Budget "+c+"'></td>";
     for(let m=0;m<12;m++){
       const v = M[c]?M[c][m]:0;
@@ -453,7 +499,7 @@ function renderMatrix(){
     h += "</tr>";
   }
   // totale vita
-  h += "<tr class='tot'><td>TOTALE USCITE VITA</td><td class='bud'>"+fmt2(spesaCats().reduce((s,c)=>s+(S.budget[c]||0),0))+"</td>";
+  h += "<tr class='tot'><td>TOTALE USCITE VITA</td><td class='bud'>"+fmt2(spesaCats().reduce((s,c)=>s+(bud()[c]||0),0))+"</td>";
   const totRow=[], curRow=[], inRow=[], savRow=[], rimbRow=[];
   const curCats = spesaCats().filter(isCurrentCat);
   for(let m=0;m<12;m++){
@@ -471,7 +517,7 @@ function renderMatrix(){
   }
   h += "</tr>";
   // spese correnti: senza casa / una tantum / prelievi contanti, cosi' il margine si legge
-  h += "<tr class='tot'><td title='Esclude Casa:*, voci (una tantum) e Prelievi contanti'>SPESE CORRENTI <small>(senza casa/una tantum/prelievi)</small></td><td class='bud'>"+fmt2(curCats.reduce((s,c)=>s+(S.budget[c]||0),0))+"</td>";
+  h += "<tr class='tot'><td title='Esclude Casa:*, voci (una tantum) e Prelievi contanti'>SPESE CORRENTI <small>(senza casa/una tantum/prelievi)</small></td><td class='bud'>"+fmt2(curCats.reduce((s,c)=>s+(bud()[c]||0),0))+"</td>";
   for(let m=0;m<12;m++) h += "<td>"+(monthsWithData[m]?fmt2(curRow[m]):"<span class='dash'>–</span>")+"</td>";
   h += "</tr>";
   h += "<tr><td>Risparmio (TR + Directa)</td><td></td>"+savRow.map((v,m)=>"<td>"+(monthsWithData[m]&&v?fmt2(v):"<span class='dash'>–</span>")+"</td>").join("")+"</tr>";
@@ -499,14 +545,14 @@ function renderMatrix(){
   h += "</tr>";
   document.getElementById('matrix').innerHTML=h;
   document.querySelectorAll('#matrix td.bud input').forEach(inp=>{
-    inp.addEventListener('change',()=>{ S.budget[inp.dataset.cat]=parseFloat(inp.value)||0; renderMatrix(); renderYear(); scheduleSave(); });
+    inp.addEventListener('change',()=>{ bud()[inp.dataset.cat]=parseFloat(inp.value)||0; scheduleSave(); setTimeout(()=>{ renderMatrix(); renderYear(); },0); }); // il rendering a parte evita l'errore 'nodo non piu' figlio' quando il campo perde il focus
   });
   document.querySelectorAll('#matrix td.cell').forEach(td=>{
     td.addEventListener('click',()=>renderDetail(td.dataset.cat, parseInt(td.dataset.m,10)));
   });
 }
 let editCashId = null;
-const cashDupes = x => (S.cash||[]).filter(y=>y.id!==x.id && y.c===x.c && y.m===x.m);
+const cashDupes = x => (S.cash||[]).filter(y=>y.id!==x.id && y.c===x.c && y.m===x.m && (y.y||2026)===(x.y||2026));
 const monthOpts = sel => MESI.map((nm,i)=>"<option value='"+(i+1)+"'"+((i+1)===sel?" selected":"")+">"+nm+"</option>").join("");
 function cashRowHtml(x){
   const inp = "padding:4px;border:1px solid var(--line);border-radius:5px;font-size:12px";
@@ -529,13 +575,13 @@ function cashRowHtml(x){
 function renderDetail(cat, m){
   const cov = ppCoveredMonths();
   const list = S.bper.filter(t=>{
-    if(categorize(t)!==cat || monthOf(t.d)-1!==m) return false;
+    if(!inYear(t.d) || categorize(t)!==cat || monthOf(t.d)-1!==m) return false;
     if(cat==='PayPal (senza dettaglio)' && cov.has(m+1)) return false;
     return true;
   });
-  const ppList = S.pp.filter(p=>pp2026(p) && !ppSkip(p) && ppMonth(p)-1===m && categorizePP(p)===cat);
-  const cashList = (S.cash||[]).filter(x=>x.m-1===m && x.c===cat);
-  const poolList = cat==='Prelievi contanti' ? (S.cash||[]).filter(x=>((x.mp||x.m))-1===m) : [];
+  const ppList = S.pp.filter(p=>ppInYear(p) && !ppSkip(p) && ppMonth(p)-1===m && categorizePP(p)===cat);
+  const cashList = (S.cash||[]).filter(x=>(x.y||2026)===YEAR && x.m-1===m && x.c===cat);
+  const poolList = cat==='Prelievi contanti' ? (S.cash||[]).filter(x=>(x.y||2026)===YEAR && ((x.mp||x.m))-1===m) : [];
   const el = document.getElementById('detail');
   el.className='open';
   const tot = list.reduce((s,t)=>s+t.a,0) + ppList.reduce((s,p)=>s+(p.g<0?-p.g:(isIncomeCat(cat)?p.g:-p.g)),0) + cashList.reduce((s,x)=>s+x.a,0);
@@ -552,7 +598,7 @@ function renderDetail(cat, m){
   if(poolList.length){ h += "<div style='margin-top:10px;font-size:12px;color:var(--mist)'>Attribuzioni di questo prelievo (correggibili):</div>"; for(const x of poolList) h += cashRowHtml(x); }
   if(cat==='Prelievi contanti'){
     const pool = list.reduce((s,t)=>s+(t.s==='D'?t.a:0),0);
-    const allocMese = (S.cash||[]).filter(x=>((x.mp||x.m))-1===m).reduce((s,x)=>s+x.a,0);
+    const allocMese = (S.cash||[]).filter(x=>(x.y||2026)===YEAR && ((x.mp||x.m))-1===m).reduce((s,x)=>s+x.a,0);
     const residuo = pool - allocMese;
     h += "<div style='margin-top:12px;padding:10px;border:1.5px solid var(--brass);border-radius:8px;background:#FBF6EA'>";
     h += "<div style='font-family:var(--mono);font-size:13px;margin-bottom:8px'>Fondo cassa "+MESI[m]+": prelevati "+fmt2(pool)+" \u00b7 attribuiti "+fmt2(allocMese)+" \u00b7 <b>da attribuire "+fmt2(residuo)+"</b></div>";
@@ -569,7 +615,7 @@ function renderDetail(cat, m){
     const a = parseFloat(el.querySelector('#cash-a').value)||0;
     if(a<=0) return;
     S.cash = S.cash||[];
-    const nx = {id: Date.now()+"-"+Math.random().toString(36).slice(2,7), m: parseInt(el.querySelector('#cash-m').value,10), mp: m+1, a, c: el.querySelector('#cash-c').value, n: el.querySelector('#cash-n').value.trim()};
+    const nx = {id: Date.now()+"-"+Math.random().toString(36).slice(2,7), y: YEAR, m: parseInt(el.querySelector('#cash-m').value,10), mp: m+1, a, c: el.querySelector('#cash-c').value, n: el.querySelector('#cash-n').value.trim()};
     const dups = cashDupes(nx);
     if(dups.length && !confirm("Attenzione: per \""+nx.c+"\" a "+MESI[nx.m-1]+" c'e' gia' "+dups.map(d=>fmt2(d.a)+" \u20ac"+(d.n?" ("+d.n+")":"")).join(" + ")+".\nVuoi aggiungere comunque "+fmt2(nx.a)+" \u20ac?\n(Annulla se e' un doppione: puoi correggere la riga esistente con \u270e)")) return;
     S.cash.push(nx);
@@ -589,7 +635,7 @@ function renderDetail(cat, m){
   if(saveBtn) saveBtn.addEventListener('click',()=>{
     const row = saveBtn.parentElement;
     const x = (S.cash||[]).find(y=>y.id===saveBtn.dataset.savecash); if(!x) return;
-    const nv = {id:x.id, a: parseFloat(row.querySelector('.ce-a').value)||0, c: row.querySelector('.ce-c').value,
+    const nv = {id:x.id, y:(x.y||YEAR), a: parseFloat(row.querySelector('.ce-a').value)||0, c: row.querySelector('.ce-c').value,
       m: parseInt(row.querySelector('.ce-m').value,10), mp: parseInt(row.querySelector('.ce-mp').value,10), n: row.querySelector('.ce-n').value.trim()};
     if(nv.a<=0) return;
     const dups = cashDupes(nv);
@@ -607,7 +653,7 @@ function renderDetail(cat, m){
         if(!nome){ renderDetail(cat,m); return; }
         S.customCats = S.customCats||[];
         if(!S.customCats.includes(nome) && !allCats().includes(nome)) S.customCats.push(nome);
-        if(!(nome in S.budget)) S.budget[nome]=0;
+        if(!(nome in bud())) bud()[nome]=0;
         val = nome;
       }
       if(sel.dataset.src==='p'){ S.ppOv = S.ppOv||{}; S.ppOv[sel.dataset.id]=val; }
@@ -642,9 +688,12 @@ function renderUserRules(){
     renderMatrix(); renderUserRules(); scheduleSave();
   }));
 }
+const pianoResta = () => ((S.piano&&S.piano.voci)||[]).reduce((s,v)=>s+Math.max(0,(+v.tot||0)-(+v.pag||0)),0);
+const impEff = () => (S.cushion.impAuto===false) ? (S.cushion.imp||0) : pianoResta();
 function renderCushion(){
   const c=S.cushion;
-  const netto = (c.tr||0) + Math.max(0,(c.cc||0)-(c.imp||0)-(c.soglia||0));
+  const imp=impEff();
+  const netto = (c.tr||0) + Math.max(0,(c.cc||0)-imp-(c.soglia||0));
   const pct = Math.min(1, netto/(c.goal||6000));
   document.getElementById('n-netto').textContent=fmt(netto);
   document.getElementById('n-pct').textContent=Math.round(pct*100)+"%";
@@ -656,8 +705,9 @@ function renderCushion(){
   document.getElementById('cball').style.left=px+"px";
   for(const [id,key] of [["in-tr","tr"],["in-cc","cc"],["in-imp","imp"],["in-soglia","soglia"],["in-goal","goal"]]){
     const el=document.getElementById(id);
-    if(document.activeElement!==el) el.value=c[key]??"";
+    if(document.activeElement!==el) el.value = key==='imp' ? Math.round(imp) : (c[key]??"");
   }
+  const il=document.getElementById('lbl-imp'); if(il) il.textContent = "Impegnati (ancora da pagare)"+(c.impAuto===false?"":" \u00b7 auto dal piano casa");
 }
 function renderPP(){
   const by={};
@@ -680,12 +730,12 @@ function renderPP(){
 function renderYear(){
   const M = computeMatrix();
   const monthsWithData = new Set();
-  for(const t of S.bper){ const m=monthOf(t.d)-1; if(m>=0&&m<12) monthsWithData.add(m); }
+  for(const t of S.bper){ if(!inYear(t.d)) continue; const m=monthOf(t.d)-1; if(m>=0&&m<12) monthsWithData.add(m); }
   const n = Math.max(1, monthsWithData.size);
   let rows = [];
   for(const c of spesaCats()){
     const spent = (M[c]||[]).reduce((a,b)=>a+b,0);
-    const b = S.budget[c]||0;
+    const b = bud()[c]||0;
     if(spent===0 && b===0) continue;
     rows.push({c, b, ann: b*n, spent, oneoff: b<=0});
   }
@@ -709,6 +759,7 @@ function renderYear(){
   let sav=0; for(const c of SAVE_CATS) sav += (M[c]||[]).reduce((a,b)=>a+b,0);
   h += "<tr class='tot'><td>Risparmiato nell'anno (TR + Directa)</td><td></td><td style='color:var(--court);font-weight:600'>"+fmt2(sav)+"</td><td></td><td></td></tr>";
   document.getElementById('yeartbl').innerHTML = h;
+  const yh=document.getElementById('yearh'); if(yh) yh.textContent = "Bilancio dell'anno "+YEAR+" \u2014 cosa stiamo facendo bene";
 }
 let editVoce = null; // indice voce in modifica (null = nuova)
 const monthAbs = da => { const m=/^(\d{4})-(\d{2})$/.exec(da||''); return m ? (parseInt(m[1],10)-2026)*12+parseInt(m[2],10)-1 : null; };
@@ -736,11 +787,12 @@ function renderPiano(){
     const cls = resta<=0 ? "style='color:var(--court)'" : "style='color:var(--clay);font-weight:600'";
     const rateTxt = (+v.rata>0) ? fmt2(+v.rata)+"/mese"+(v.da?" da "+MESI[parseInt(v.da.slice(5),10)-1]+" "+v.da.slice(2,4):"") : "";
     h += "<tr><td>"+esc(v.n)+"</td><td>"+fmt2(tot)+"</td><td>"+fmt2(pag)+"</td><td "+cls+">"+(resta<=0?"\u2713 saldata":fmt2(resta))+"</td><td style='text-align:left'>"+esc(v.chi)+"</td><td style='text-align:left;font-size:12px'>"+rateTxt+"</td><td style='text-align:left;white-space:normal;font-family:var(--sans);font-size:12px;color:var(--mist)'>"+esc(v.note||'')+"</td>"+
-      "<td style='white-space:nowrap'><a href='#' data-editvoce='"+i+"' style='text-decoration:none;margin-right:6px' aria-label='Modifica voce'>\u270e</a><a href='#' data-delvoce='"+i+"' style='color:var(--clay);text-decoration:none' aria-label='Elimina voce'>\u2715</a></td></tr>";
+      "<td style='white-space:nowrap'><a href='#' data-pagavoce='"+i+"' style='text-decoration:none;margin-right:8px;font-size:12px;border:1px solid var(--line);border-radius:10px;padding:2px 8px' title='Registra una rata pagata'>\uff0b rata</a><a href='#' data-editvoce='"+i+"' style='text-decoration:none;margin-right:6px' aria-label='Modifica voce'>\u270e</a><a href='#' data-delvoce='"+i+"' style='color:var(--clay);text-decoration:none' aria-label='Elimina voce'>\u2715</a></td></tr>";
   });
   const resta = totale-pagato;
   h += "<tr class='tot'><td>TOTALE</td><td>"+fmt2(totale)+"</td><td>"+fmt2(pagato)+"</td><td>"+fmt2(resta)+"</td><td></td><td></td><td></td><td></td></tr>";
   tbl.innerHTML=h;
+  tbl.querySelectorAll('a[data-pagavoce]').forEach(a=>a.addEventListener('click',e=>{ e.preventDefault(); openPaga(parseInt(a.dataset.pagavoce,10)); }));
   tbl.querySelectorAll('a[data-editvoce]').forEach(a=>a.addEventListener('click',e=>{ e.preventDefault(); openVoce(parseInt(a.dataset.editvoce,10)); }));
   tbl.querySelectorAll('a[data-delvoce]').forEach(a=>a.addEventListener('click',e=>{
     e.preventDefault();
@@ -772,7 +824,10 @@ function renderPiano(){
       ch+="<div style='margin:6px 0;color:var(--mist)'>Calendario rata mobile (voci senza rate proprie, "+fmt2(restaGlob)+" \u20ac): chiusura prevista <b>"+MESI[righe[righe.length-1].m]+" "+righe[righe.length-1].anno+"</b> in "+righe.length+" rate</div>"+calChips(righe, extra);
     }
     for(const v of own){
-      const abs = monthAbs(v.da); const sa = abs===null ? start-1 : abs;
+      const abs = monthAbs(v.da); let sa = abs===null ? start-1 : abs;
+      // dopo una rata registrata il calendario riparte dal mese successivo
+      const pm=(v.pagamenti||[]).map(p=>monthAbs(p.m)).filter(x=>x!==null);
+      if(pm.length) sa = Math.max(sa, Math.max(...pm)+1);
       const righe=buildCal((+v.tot||0)-(+v.pag||0), +v.rata, sa, 0);
       ch+="<div style='margin:10px 0 6px;color:var(--mist)'>"+esc(v.n)+": chiusura prevista <b>"+MESI[righe[righe.length-1].m]+" "+righe[righe.length-1].anno+"</b> in "+righe.length+" rate</div>"+calChips(righe,0);
     }
@@ -785,6 +840,55 @@ function renderPiano(){
   if(ex && document.activeElement!==ex) ex.value=extra;
   if(st && !st.options.length){ st.innerHTML=Array.from({length:24},(_,i)=>"<option value='"+(i+1)+"'>"+MESI[i%12]+" "+(2026+Math.floor(i/12))+"</option>").join(""); }
   if(st) st.value=start;
+  renderCushion();
+}
+/* ---- registra una rata pagata su una voce del piano casa ---- */
+let editPaga = null;
+const meseCorrente = () => { const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,'0'); };
+function openPaga(i){
+  editPaga=i; const v=S.piano.voci[i];
+  const resta=Math.max(0,(+v.tot||0)-(+v.pag||0));
+  const box=document.getElementById('pg-box'); if(!box) return;
+  box.style.display='block';
+  document.getElementById('pg-title').textContent="Registra un pagamento \u2014 "+v.n+" (residuo "+fmt2(resta)+" \u20ac)";
+  document.getElementById('pg-a').value = Math.round((+v.rata>0 ? Math.min(+v.rata,resta) : resta)*100)/100;
+  document.getElementById('pg-m').value = meseCorrente();
+  document.getElementById('pg-cash').checked = /contant/i.test((v.n||'')+' '+(v.note||''));
+  renderPagaList();
+  box.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function closePaga(){ editPaga=null; const box=document.getElementById('pg-box'); if(box) box.style.display='none'; }
+function renderPagaList(){
+  const el=document.getElementById('pg-list'); if(!el||editPaga===null) return;
+  const v=S.piano.voci[editPaga]; const ps=v.pagamenti||[];
+  el.innerHTML = ps.length ? "<div style='font-size:12px;color:var(--mist);margin-top:8px'>Pagamenti registrati:</div>"+ps.map((p,j)=>
+    "<div style='font-family:var(--mono);font-size:12.5px;margin:3px 0'>"+esc(p.m)+" \u00b7 "+fmt2(p.a)+" \u20ac"+(p.cashId?" \ud83d\udcb6":"")+
+    " <a href='#' data-delpaga='"+j+"' style='color:var(--clay);text-decoration:none' aria-label='Elimina pagamento'>\u2715</a></div>").join("") : "";
+  el.querySelectorAll('a[data-delpaga]').forEach(a=>a.addEventListener('click',e=>{
+    e.preventDefault();
+    const p=v.pagamenti[parseInt(a.dataset.delpaga,10)]; if(!p) return;
+    if(!confirm("Eliminare il pagamento di "+fmt2(p.a)+" \u20ac ("+p.m+")?")) return;
+    v.pag=Math.max(0,(+v.pag||0)-p.a);
+    if(p.cashId) S.cash=(S.cash||[]).filter(x=>x.id!==p.cashId);
+    v.pagamenti.splice(parseInt(a.dataset.delpaga,10),1);
+    renderAll(); renderPagaList(); scheduleSave();
+  }));
+}
+function savePaga(){
+  if(editPaga===null) return;
+  const v=S.piano.voci[editPaga];
+  const a=parseFloat(document.getElementById('pg-a').value)||0;
+  const m=document.getElementById('pg-m').value;
+  if(a<=0 || !/^\d{4}-\d{2}$/.test(m)){ alert("Servono un importo e un mese."); return; }
+  const p={id:Date.now()+"-"+Math.random().toString(36).slice(2,7), m, a};
+  if(document.getElementById('pg-cash').checked){
+    // pagata in contanti: la scalo dal fondo cassa del mese e la conto come spesa casa
+    const nx={id:"c"+p.id, y:parseInt(m.slice(0,4),10), m:parseInt(m.slice(5),10), mp:parseInt(m.slice(5),10), a, c:'Casa: arredo (una tantum)', n:'Piano casa: '+v.n};
+    S.cash=S.cash||[]; S.cash.push(nx); p.cashId=nx.id;
+  }
+  v.pagamenti=v.pagamenti||[]; v.pagamenti.push(p);
+  v.pag=(+v.pag||0)+a;
+  closePaga(); renderAll(); scheduleSave();
 }
 function openVoce(i){
   editVoce = i;
@@ -801,12 +905,13 @@ function saveVoce(){
   const pag=parseFloat(document.getElementById('pv-pag').value)||0;
   if(!n || isNaN(tot) || tot<0){ alert("Servono almeno nome e totale."); return; }
   const v={n, tot, pag, chi:(document.getElementById('pv-chi').value||'').trim(), note:(document.getElementById('pv-note').value||'').trim(),
-    rata:parseFloat(document.getElementById('pv-rata').value)||0, da:document.getElementById('pv-da').value||''};
+    rata:parseFloat(document.getElementById('pv-rata').value)||0, da:document.getElementById('pv-da').value||'',
+    pagamenti:(editVoce===null?[]:(S.piano.voci[editVoce].pagamenti||[]))};
   S.piano=S.piano||newPiano(); S.piano.voci=S.piano.voci||[];
   if(editVoce===null) S.piano.voci.push(v); else S.piano.voci[editVoce]=v;
   closeVoce(); renderPiano(); scheduleSave();
 }
-function renderAll(){ renderMatrix(); renderYear(); renderUserRules(); renderCushion(); renderPP(); renderPiano(); }
+function renderAll(){ renderYearSel(); renderMatrix(); renderYear(); renderUserRules(); renderCushion(); renderPP(); renderPiano(); }
 
 /* ============ eventi ============ */
 function bind(){
@@ -816,7 +921,7 @@ function bind(){
   drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('on');handleFiles(e.dataTransfer.files);});
   fi.addEventListener('change',()=>handleFiles(fi.files));
   for(const [id,key] of [["in-tr","tr"],["in-cc","cc"],["in-imp","imp"],["in-soglia","soglia"],["in-goal","goal"]]){
-    document.getElementById(id).addEventListener('input',e=>{ S.cushion[key]=parseFloat(e.target.value)||0; renderCushion(); scheduleSave(); });
+    document.getElementById(id).addEventListener('input',e=>{ S.cushion[key]=parseFloat(e.target.value)||0; if(key==='imp') S.cushion.impAuto=false; renderCushion(); scheduleSave(); });
   }
   document.getElementById('btn-export').addEventListener('click',()=>{
     const blob=new Blob([JSON.stringify(S,null,1)],{type:'application/json'});
@@ -832,7 +937,7 @@ function bind(){
     const t = {d, s, a, x: x.slice(0,120)};
     const known = new Set(S.bper.map(txid));
     if(known.has(txid(t))){ log("Movimento identico gi\u00e0 presente: non aggiunto.", true); return; }
-    S.bper.push(t);
+    S.bper.push(t); setYear(yearOf(d));
     log("Aggiunto: "+d+" "+(s==='D'?'-':'+')+fmt2(a)+" \u20ac \u2014 "+x);
     document.getElementById('man-a').value=''; document.getElementById('man-x').value='';
     renderAll(); scheduleSave();
@@ -845,11 +950,17 @@ function bind(){
     S.piano.extra=parseFloat(document.getElementById('pc-extra').value)||0;
     renderPiano(); scheduleSave();
   });
+  const pgs=document.getElementById('pg-save'); if(pgs) pgs.addEventListener('click',savePaga);
+  const pgc=document.getElementById('pg-cancel'); if(pgc) pgc.addEventListener('click',closePaga);
   const pvs=document.getElementById('pv-save'); if(pvs) pvs.addEventListener('click',saveVoce);
   const pvc=document.getElementById('pv-cancel'); if(pvc) pvc.addEventListener('click',closeVoce);
   const pvn=document.getElementById('pv-new'); if(pvn) pvn.addEventListener('click',()=>openVoce(null));
   const imp0=document.getElementById('btn-imp0');
-  if(imp0) imp0.addEventListener('click',()=>{ S.cushion.imp=0; renderCushion(); scheduleSave(); });
+  if(imp0) imp0.addEventListener('click',()=>{ S.cushion.imp=0; S.cushion.impAuto=false; renderCushion(); scheduleSave(); });
+  const impA=document.getElementById('btn-impauto');
+  if(impA) impA.addEventListener('click',()=>{ S.cushion.impAuto=true; renderCushion(); scheduleSave(); });
+  const ys=document.getElementById('yearsel');
+  if(ys) ys.addEventListener('change',()=>{ setYear(parseInt(ys.value,10)); const d=document.getElementById('detail'); if(d){ d.className=''; d.innerHTML=''; } renderAll(); });
   document.getElementById('btn-link').addEventListener('click',linkBackup);
   const relink=document.getElementById('btn-relink');
   if(relink) relink.addEventListener('click',async ()=>{
